@@ -2,7 +2,7 @@
 // @name         ClicRDV - Emoji copier sur Fiche client
 // @namespace    https://example.com/
 // @version      1.0.0
-// @description  Ajoute l’emoji 📋 à "Fiche client" quand #dlgRdvFiche devient visible
+// @description  rend chaque nom de client cliquable pour le copier dans le presse-papier
 // @match        https://www.clicrdv.com/pro*
 // @run-at       document-idle
 // @grant        none
@@ -10,41 +10,16 @@
 
 (() => {
   'use strict';
-
-  const COPY_EMOJI = '📋';
-  let lastVisible = false;
-
-  const isVisible = (el) => {
-    if (!el) return false;
-    const rects = el.getClientRects();
-    if (!rects || rects.length === 0) return false;
-    const cs = getComputedStyle(el);
-    return cs.display !== 'none' && cs.visibility !== 'hidden';
-  };
-
-    // Récupère et nettoie la valeur d'un input par name
-  const getInputValue = (name) => {
-    const el = document.querySelector(`input[name="${name}"]`);
-    return el ? el.value.trim() : '';
-  };
-
-  // Concatène lastname et firstname avec un unique espace (en ignorant les vides)
-  const buildFullName = () => {
-    const last = getInputValue('lastname');
-    const first = getInputValue('firstname');
-    return [last, first].filter(Boolean).join(' ');
-  };
-
-  // Copie dans le presse-papier avec fallback
-  const copyFullNameToClipboard = async () => {
-    const fullName = buildFullName();
-    if (!fullName) return false;
+  // Copie un texte arbitraire dans le presse-papier avec fallback
+  const copyTextToClipboard = async (text) => {
+    const value = (text ?? '').toString();
+    if (!value) return false;
     try {
-      await navigator.clipboard.writeText(fullName);
+      await navigator.clipboard.writeText(value);
       return true;
     } catch (_) {
       const ta = document.createElement('textarea');
-      ta.value = fullName;
+      ta.value = value;
       ta.style.position = 'fixed';
       ta.style.left = '-9999px';
       document.body.appendChild(ta);
@@ -54,6 +29,24 @@
       return ok;
     }
   };
+
+  // Ajoute le click pour copier sur #mainPlagesContainer .name
+  const applyNameCopyHandlers = (root = document) => {
+    const nodes = root.querySelectorAll('#mainPlagesContainer .name');
+    nodes.forEach(el => {
+      if (el.dataset.copyClickAttached === '1') return;
+      el.addEventListener('click', async (e) => {
+        const txt = e.currentTarget.innerText?.trim() ?? '';
+        if (!txt) return;
+        const ok = await copyTextToClipboard(txt);
+        if (ok) showCopyToast(); // message par défaut
+      });
+      el.style.cursor = 'copy';
+      if (!el.title) el.title = 'Cliquer pour copier';
+      el.dataset.copyClickAttached = '1';
+    });
+  };
+
 
   // Affiche un toast de confirmation
   const showCopyToast = (msg = 'Nom copié dans le presse‑papier') => {
@@ -93,63 +86,18 @@
     }, 1400);
   };
 
-  const addEmojiToToolTitle = () => {
-    const spans = document.querySelectorAll('span.tool-title');
-    for (const s of spans) {
-      const txt = s.innerText.trim();
-      if (txt === 'Fiche client') {
-        if (!s.textContent.includes(COPY_EMOJI)) {
-          s.appendChild(document.createTextNode(' ' + COPY_EMOJI));
-        }
-        // Attache l'écouteur une seule fois
-        if (!s.dataset.copyFullnameBound) {
-          s.addEventListener('click', async (e) => {
-            const ok = await copyFullNameToClipboard();
-            if (ok) showCopyToast('Nom copié dans le presse‑papier');
-          });
-          s.dataset.copyFullnameBound = '1';
-        }
-        return true;
-      }
-    }
-    return false;
-  };
-  
-  const checkAndApply = () => {
-    const dlg = document.querySelector('#dlgRdvFiche');
-    const visible = isVisible(dlg);
-    if (visible && !lastVisible) {
-      // Il vient de devenir visible → tenter d’ajouter l’emoji (avec retries si le titre arrive un peu après)
-      addEmojiToToolTitle();
-    }
-    lastVisible = visible;
+  // Observe les changements pour gérer les éléments dynamiques
+  const initNameCopyObserver = () => {
+    applyNameCopyHandlers(document);
+    const obs = new MutationObserver(() => applyNameCopyHandlers(document));
+    obs.observe(document.body, { childList: true, subtree: true });
   };
 
-  const initObserver = () => {
-    // Observer les changements du DOM et des attributs pour détecter les bascules de visibilité
-    const obs = new MutationObserver(() => {
-      // Déclencher la vérification, en limitant le coût (raf)
-      if (!scheduled) {
-        scheduled = true;
-        requestAnimationFrame(() => {
-          scheduled = false;
-          checkAndApply();
-        });
-      }
-    });
-    obs.observe(document.documentElement, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['style', 'class', 'hidden', 'aria-hidden']
-    });
-  };
 
-  let scheduled = false;
+
 
   const start = () => {
-    checkAndApply();    // Premier passage
-    initObserver();     // Surveiller les changements
+    initNameCopyObserver();
   };
 
   if (document.readyState === 'loading') {
